@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Interactive Attention Visualization</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 20px;
+            background: #f5f5f5;
+        }
+        .controls {
+            max-width: 1400px;
+            margin: 0 auto 20px;
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+        }
+        .controls label {
+            font-weight: bold;
+            margin-right: 10px;
+        }
+        .controls select {
+            padding: 8px 12px;
+            font-size: 14px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            cursor: pointer;
+            margin-right: 20px;
+        }
+        .controls .hint {
+            margin-top: 10px;
+            font-size: 12px;
+            color: #666;
+        }
+        .container {
+            display: flex;
+            gap: 40px;
+            max-width: 1400px;
+            margin: 0 auto;
+            background: white;
+            padding: 30px;
+            border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+        }
+        .panel {
+            flex: 1;
+        }
+        h2 {
+            margin-top: 0;
+            color: #333;
+            font-size: 18px;
+        }
+        canvas {
+            border: 1px solid #ddd;
+            cursor: crosshair;
+            background: white;
+        }
+        .info {
+            margin-top: 10px;
+            padding: 10px;
+            background: #f9f9f9;
+            border-radius: 4px;
+            font-size: 14px;
+            min-height: 60px;
+        }
+        #headGrid {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 10px;
+            margin-top: 10px;
+        }
+        .head-thumbnail {
+            border: 2px solid #ddd;
+            cursor: pointer;
+            transition: border-color 0.2s;
+        }
+        .head-thumbnail:hover {
+            border-color: #4CAF50;
+        }
+        .head-label {
+            text-align: center;
+            font-size: 12px;
+            margin-top: 5px;
+            color: #666;
+        }
+        .back-button {
+            padding: 6px 16px;
+            background: #2196F3;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            margin-bottom: 10px;
+        }
+        .back-button:hover {
+            background: #1976D2;
+        }
+    </style>
+</head>
+<body>
+    <div class="controls">
+        <label for="modelSelect">Model:</label>
+        <select id="modelSelect" onchange="changeModel()" style="margin-bottom: 10px;">
+        <option value="supervised">Supervised</option>
+        <option value="ssl_zero">SSL (Zero Masking)</option>
+        <option value="ssl_gaussian">SSL (Gaussian σ=0.3)</option>
+        </select>
+
+        <label for="seriesSelect">Select Series:</label>
+        <select id="seriesSelect" onchange="changeSeries()">
+            <option value="11">Series 11</option>
+            <option value="25">Series 25</option>
+            <option value="81">Series 81</option>
+            <option value="4">Series 4</option>
+            <option value="24">Series 24</option>
+            <option value="27">Series 27</option>
+            <option value="152">Series 152</option>
+            <option value="154">Series 154</option>
+            <option value="237">Series 237</option>
+            <option value="238">Series 238</option>
+            <option value="206">Series 206</option>
+            <option value="202">Series 202</option>
+            <option value="37">Series 37</option>
+            <option value="8">Series 8</option>
+            <option value="113">Series 113</option>
+            <option value="114">Series 114</option>
+        </select>
+        
+        <label for="layerSelect">Layer:</label>
+        <select id="layerSelect" onchange="changeLayer()">
+            <option value="avg">Avg</option>
+            <option value="0">Layer 0</option>
+            <option value="1">Layer 1</option>
+            <option value="2">Layer 2</option>
+        </select>
+        
+        <div class="hint">💡 Context plot: Click +/- to zoom, click+drag to pan, hover for coordinates</div>
+    </div>
+
+    <div class="container">
+        <div class="panel">
+            <h2 id="attentionTitle">Attention Map (Hover to explore)</h2>
+            <button id="backButton" class="back-button" onclick="backToGrid()" style="display: none;">← Back to Grid</button>
+            <canvas id="heatmap" width="600" height="600"></canvas>
+            <div id="headGrid" style="display: none;"></div>
+            <div class="info" id="heatmapInfo">
+                Hover over the attention map to see query and key patches
+            </div>
+        </div>
+        <div class="panel">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                <h2 style="margin: 0;">Context Window</h2>
+                <div style="margin-right: 63px;">
+                    <button onclick="zoomIn()" style="padding: 4px 12px; margin-left: 5px;">+ Zoom In</button>
+                    <button onclick="zoomOut()" style="padding: 4px 12px; margin-left: 5px;">- Zoom Out</button>
+                    <button onclick="resetZoom()" style="padding: 4px 12px; margin-left: 5px;">Reset</button>
+                </div>
+            </div>
+            <canvas id="lineplot" width="600" height="400"></canvas>
+            <div class="info" id="lineplotInfo">
+                <span style="color: #ff69b4;">█</span> Query Patch | 
+                <span style="color: #1f77b4;">█</span> Key Patch
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ============================================
+        // PASTE YOUR JSON DATA HERE
+        // Replace the empty object below with the contents of attention_data.json
+        // ============================================
+        const attentionDataAll = {};
+        let currentModel = 'supervised';
+        let attentionData = null;
+
+        // Load JSON files
+        async function loadAttentionData() {
+            const models = ['supervised', 'ssl_zero', 'ssl_gaussian'];
+            
+            for (const model of models) {
+                const response = await fetch(`${model}_attention_map.json`);
+                attentionDataAll[model] = await response.json();
+            }
+            
+            // Copy supervised context to SSL models (same test data)
+            for (const seriesId in attentionDataAll.supervised) {
+                attentionDataAll.ssl_zero[seriesId].context = attentionDataAll.supervised[seriesId].context;
+                attentionDataAll.ssl_gaussian[seriesId].context = attentionDataAll.supervised[seriesId].context;
+            }
+            
+            attentionData = attentionDataAll[currentModel];
+            updateAttentionView();
+        }
+        
+        // Call on page load
+        loadAttentionData();
+
+        // Configuration
+        const PATCH_LEN = 16;
+        const STRIDE = 8;
+        const SEQ_LEN = 512;
+        const NUM_LAYERS = 3;
+        const NUM_HEADS = 16;
+        
+        let currentSeries = '11';
+        let currentLayer = 'avg';  // 'avg', '0', '1', or '2'
+        let currentHead = null;    // null for grid view, 0-15 for specific head
+        let contextData = null;
+        
+        // Zoom and pan state
+        let zoomLevel = 1;
+        let panOffset = 0;
+        let isDragging = false;
+        let dragStartX = 0;
+        let dragStartPan = 0;
+        
+        function getPatchRange(patchIdx) {
+            const start = patchIdx * STRIDE;
+            const end = Math.min(start + PATCH_LEN, SEQ_LEN);
+            return { start, end };
+        }
+        
+        function changeSeries() {
+            const select = document.getElementById('seriesSelect');
+            currentSeries = select.value;
+            zoomLevel = 1;
+            panOffset = 0;
+            currentHead = null;
+            loadSeriesData();
+        }
+        
+        function changeLayer() {
+            const select = document.getElementById('layerSelect');
+            currentLayer = select.value;
+            currentHead = null;
+            updateAttentionView();
+        }
+
+        function changeModel() {
+            currentModel = document.getElementById('modelSelect').value;
+            attentionData = attentionDataAll[currentModel];
+            updateAttentionView();
+            drawLineplot();
+        }
+
+        function backToGrid() {
+            currentHead = null;
+            updateAttentionView();
+        }
+        
+        function loadSeriesData() {
+            if (!attentionData[currentSeries]) {
+                alert('Data for series ' + currentSeries + ' not found!');
+                return;
+            }
+            
+            updateAttentionView();
+            drawLineplot();
+            setupLineplotInteractions();
+        }
+        
+        function updateAttentionView() {
+            const heatmap = document.getElementById('heatmap');
+            const grid = document.getElementById('headGrid');
+            const backButton = document.getElementById('backButton');
+            const title = document.getElementById('attentionTitle');
+            
+            if (currentLayer === 'avg') {
+                // Show averaged heatmap
+                heatmap.style.display = 'block';
+                grid.style.display = 'none';
+                backButton.style.display = 'none';
+                title.textContent = 'Attention Map (Averaged across layers & heads)';
+                drawAveragedHeatmap();
+            } else {
+                if (currentHead === null) {
+                    // Show grid of 16 heads
+                    heatmap.style.display = 'none';
+                    grid.style.display = 'grid';
+                    backButton.style.display = 'none';
+                    title.textContent = `Layer ${currentLayer} - All Heads (Click to enlarge)`;
+                    drawHeadGrid();
+                } else {
+                    // Show single head
+                    heatmap.style.display = 'block';
+                    grid.style.display = 'none';
+                    backButton.style.display = 'block';
+                    title.textContent = `Layer ${currentLayer}, Head ${currentHead}`;
+                    drawSingleHead();
+                }
+            }
+        }
+        
+        function drawAveragedHeatmap() {
+            const size = 64;
+            const avgAttn = new Float32Array(size * size);
+            
+            // Get attention for current series
+            const seriesData = attentionData[currentSeries].attention;
+            
+            for (let i = 0; i < size; i++) {
+                for (let j = 0; j < size; j++) {
+                    let sum = 0;
+                    for (let layer = 0; layer < NUM_LAYERS; layer++) {
+                        for (let head = 0; head < NUM_HEADS; head++) {
+                            sum += seriesData[layer][head][i][j];
+                        }
+                    }
+                    avgAttn[i * size + j] = sum / (NUM_LAYERS * NUM_HEADS);
+                }
+            }
+            
+            drawHeatmap(avgAttn, 'heatmap');
+        }        
+        
+        function drawSingleHead() {
+            const layer = parseInt(currentLayer);
+            const size = 64;
+            const headAttn = new Float32Array(size * size);
+            
+            // ADD THIS LINE:
+            const seriesData = attentionData[currentSeries].attention;
+            
+            for (let i = 0; i < size; i++) {
+                for (let j = 0; j < size; j++) {
+                    headAttn[i * size + j] = seriesData[layer][currentHead][i][j];  // CHANGE THIS
+                }
+            }
+            
+            drawHeatmap(headAttn, 'heatmap');
+        }
+
+        function drawHeadGrid() {
+            const grid = document.getElementById('headGrid');
+            grid.innerHTML = '';
+            
+            const layer = parseInt(currentLayer);
+            const thumbnailSize = 130;
+            
+            for (let head = 0; head < NUM_HEADS; head++) {
+                const container = document.createElement('div');
+                
+                const canvas = document.createElement('canvas');
+                canvas.width = thumbnailSize;
+                canvas.height = thumbnailSize;
+                canvas.className = 'head-thumbnail';
+                canvas.onclick = () => {
+                    currentHead = head;
+                    updateAttentionView();
+                };
+                
+                // Draw thumbnail
+                const ctx = canvas.getContext('2d');
+                const size = 64;
+                const cellSize = thumbnailSize / size;
+                
+                // Get data for this head
+                const seriesData = attentionData[currentSeries].attention;
+                const headData = seriesData[layer][head];
+                
+                // Find min/max
+                let min = Infinity, max = -Infinity;
+                for (let i = 0; i < size; i++) {
+                    for (let j = 0; j < size; j++) {
+                        min = Math.min(min, headData[i][j]);
+                        max = Math.max(max, headData[i][j]);
+                    }
+                }
+                
+                // Draw
+                for (let i = 0; i < size; i++) {
+                    for (let j = 0; j < size; j++) {
+                        const value = headData[i][j];
+                        const normalized = (value - min) / (max - min);
+                        
+                        // Viridis colormap
+                        const r = Math.floor(255 * (0.267004 + 0.004874 * normalized + 0.329415 * Math.pow(normalized, 2) - 0.294174 * Math.pow(normalized, 3)));
+                        const g = Math.floor(255 * (0.004874 + 0.446036 * normalized + 0.282623 * Math.pow(normalized, 2) - 0.219712 * Math.pow(normalized, 3)));
+                        const b = Math.floor(255 * (0.329415 + 0.194905 * normalized - 0.129397 * Math.pow(normalized, 2) + 0.108030 * Math.pow(normalized, 3)));
+                        
+                        ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
+                        ctx.fillRect(j * cellSize, i * cellSize, cellSize, cellSize);
+                    }
+                }
+                
+                const label = document.createElement('div');
+                label.className = 'head-label';
+                label.textContent = `Head ${head}`;
+                
+                container.appendChild(canvas);
+                container.appendChild(label);
+                grid.appendChild(container);
+            }
+        }
+        
+        function drawHeatmap(attnArray, canvasId) {
+            const canvas = document.getElementById(canvasId);
+            const ctx = canvas.getContext('2d');
+            const size = 64;
+            const cellSize = canvas.width / size;
+            
+            // Find min/max
+            let min = Infinity, max = -Infinity;
+            for (let i = 0; i < attnArray.length; i++) {
+                min = Math.min(min, attnArray[i]);
+                max = Math.max(max, attnArray[i]);
+            }
+            
+            // Draw heatmap
+            for (let i = 0; i < size; i++) {
+                for (let j = 0; j < size; j++) {
+                    const value = attnArray[i * size + j];
+                    const normalized = (value - min) / (max - min);
+                    
+                    // Viridis colormap
+                    const r = Math.floor(255 * (0.267004 + 0.004874 * normalized + 0.329415 * Math.pow(normalized, 2) - 0.294174 * Math.pow(normalized, 3)));
+                    const g = Math.floor(255 * (0.004874 + 0.446036 * normalized + 0.282623 * Math.pow(normalized, 2) - 0.219712 * Math.pow(normalized, 3)));
+                    const b = Math.floor(255 * (0.329415 + 0.194905 * normalized - 0.129397 * Math.pow(normalized, 2) + 0.108030 * Math.pow(normalized, 3)));
+                    
+                    ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
+                    ctx.fillRect(j * cellSize, i * cellSize, cellSize, cellSize);
+                }
+            }
+            
+            // Add hover interaction
+            canvas.onmousemove = (e) => {
+                const rect = canvas.getBoundingClientRect();
+                const x = Math.floor((e.clientX - rect.left) / cellSize);
+                const y = Math.floor((e.clientY - rect.top) / cellSize);
+                
+                if (x >= 0 && x < size && y >= 0 && y < size) {
+                    const value = attnArray[y * size + x];
+                    document.getElementById('heatmapInfo').innerHTML = 
+                        `<strong>Query Patch: ${y}</strong> → <strong>Key Patch: ${x}</strong><br>` +
+                        `Attention Weight: ${value.toFixed(6)}`;
+                    
+                    drawLineplot(y, x);
+                }
+            };
+            
+            canvas.onmouseleave = () => {
+                document.getElementById('heatmapInfo').textContent = 
+                    'Hover over the attention map to see query and key patches';
+                drawLineplot();
+            };
+        }
+        
+        function zoomIn() {
+            zoomLevel = Math.min(20, zoomLevel * 1.3);
+            drawLineplot();
+        }
+        
+        function zoomOut() {
+            zoomLevel = Math.max(1, zoomLevel / 1.3);
+            if (zoomLevel === 1) panOffset = 0;
+            drawLineplot();
+        }
+        
+        function resetZoom() {
+            zoomLevel = 1;
+            panOffset = 0;
+            drawLineplot();
+        }
+        
+        function setupLineplotInteractions() {
+            const canvas = document.getElementById('lineplot');
+            
+            canvas.onmousedown = (e) => {
+                isDragging = true;
+                dragStartX = e.clientX;
+                dragStartPan = panOffset;
+            };
+            
+            canvas.onmousemove = (e) => {
+                const rect = canvas.getBoundingClientRect();
+                const x = e.clientX - rect.left;
+                const y = e.clientY - rect.top;
+                
+                if (isDragging) {
+                    const dragDelta = e.clientX - dragStartX;
+                    const panSpeed = SEQ_LEN / (canvas.width - 100);
+                    panOffset = dragStartPan - dragDelta * panSpeed;
+                    
+                    const maxPan = SEQ_LEN / 2 * (zoomLevel - 1) / zoomLevel;
+                    panOffset = Math.max(-maxPan, Math.min(maxPan, panOffset));
+                    
+                    drawLineplot();
+                } else {
+                    const padding = 50;
+                    if (x >= padding && x <= canvas.width - padding && y >= padding && y <= canvas.height - padding) {
+                        const visibleWidth = SEQ_LEN / zoomLevel;
+                        const center = SEQ_LEN / 2 + panOffset;
+                        const visibleStart = Math.max(0, Math.floor(center - visibleWidth / 2));
+                        const visibleEnd = Math.min(SEQ_LEN, Math.ceil(center + visibleWidth / 2));
+                        
+                        const timeIdx = Math.floor(visibleStart + (x - padding) / (canvas.width - 2 * padding) * (visibleEnd - visibleStart));
+                        
+                        if (timeIdx >= 0 && timeIdx < SEQ_LEN) {
+                            const contextData = attentionData[currentSeries].context;
+                            const value = Number((contextData && contextData[timeIdx] !== undefined) ? contextData[timeIdx] : 0);
+                            
+                            document.getElementById('lineplotInfo').innerHTML = 
+                                `<span style="color: #ff69b4;">█</span> Query Patch | 
+                                 <span style="color: #1f77b4;">█</span> Key Patch<br>
+                                 <strong>Time: ${timeIdx}, Value: ${value.toFixed(4)}</strong>`;
+                        }
+                    }
+                }
+            };
+            
+            canvas.onmouseup = () => {
+                isDragging = false;
+            };
+            
+            canvas.onmouseleave = () => {
+                isDragging = false;
+                document.getElementById('lineplotInfo').innerHTML = 
+                    `<span style="color: #ff69b4;">█</span> Query Patch | 
+                     <span style="color: #1f77b4;">█</span> Key Patch`;
+            };
+        }
+        
+        function drawLineplot(queryPatch = null, keyPatch = null) {
+            const canvas = document.getElementById('lineplot');
+            const ctx = canvas.getContext('2d');
+            const width = canvas.width;
+            const height = canvas.height;
+            const padding = 50;
+            const contextData = attentionData[currentSeries].context;
+            
+            ctx.fillStyle = 'white';
+            ctx.fillRect(0, 0, width, height);
+            
+            const visibleWidth = SEQ_LEN / zoomLevel;
+            const center = SEQ_LEN / 2 + panOffset;
+            const visibleStart = Math.max(0, Math.floor(center - visibleWidth / 2));
+            const visibleEnd = Math.min(SEQ_LEN, Math.ceil(center + visibleWidth / 2));
+            
+            let min = Infinity, max = -Infinity;
+            for (let i = visibleStart; i < visibleEnd; i++) {
+                min = Math.min(min, contextData[i]);
+                max = Math.max(max, contextData[i]);
+            }
+            const range = max - min;
+            
+            if (queryPatch !== null && keyPatch !== null) {
+                const queryRange = getPatchRange(queryPatch);
+                const keyRange = getPatchRange(keyPatch);
+                
+                ctx.fillStyle = 'rgba(255, 105, 180, 0.3)';
+                if (queryRange.end >= visibleStart && queryRange.start <= visibleEnd) {
+                    const qx1 = padding + Math.max(0, (queryRange.start - visibleStart) / (visibleEnd - visibleStart)) * (width - 2 * padding);
+                    const qx2 = padding + Math.min(1, (queryRange.end - visibleStart) / (visibleEnd - visibleStart)) * (width - 2 * padding);
+                    ctx.fillRect(qx1, padding, qx2 - qx1, height - 2 * padding);
+                }
+                
+                ctx.fillStyle = 'rgba(31, 119, 180, 0.3)';
+                if (keyRange.end >= visibleStart && keyRange.start <= visibleEnd) {
+                    const kx1 = padding + Math.max(0, (keyRange.start - visibleStart) / (visibleEnd - visibleStart)) * (width - 2 * padding);
+                    const kx2 = padding + Math.min(1, (keyRange.end - visibleStart) / (visibleEnd - visibleStart)) * (width - 2 * padding);
+                    ctx.fillRect(kx1, padding, kx2 - kx1, height - 2 * padding);
+                }
+            }
+            
+            ctx.beginPath();
+            ctx.strokeStyle = '#1f77b4';
+            ctx.lineWidth = 1.5;
+            
+            for (let i = visibleStart; i < visibleEnd; i++) {
+                const x = padding + ((i - visibleStart) / (visibleEnd - visibleStart)) * (width - 2 * padding);
+                const y = height - padding - ((contextData[i] - min) / range) * (height - 2 * padding);
+                
+                if (i === visibleStart) {
+                    ctx.moveTo(x, y);
+                } else {
+                    ctx.lineTo(x, y);
+                }
+            }
+            ctx.stroke();
+            
+            ctx.strokeStyle = '#333';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(padding, padding);
+            ctx.lineTo(padding, height - padding);
+            ctx.lineTo(width - padding, height - padding);
+            ctx.stroke();
+            
+            ctx.font = '10px Arial';
+            ctx.textAlign = 'center';
+            ctx.fillStyle = '#333';
+            for (let i = Math.ceil(visibleStart / 50) * 50; i <= visibleEnd; i += 50) {
+                if (i >= visibleStart && i <= visibleEnd) {
+                    const x = padding + ((i - visibleStart) / (visibleEnd - visibleStart)) * (width - 2 * padding);
+                    ctx.beginPath();
+                    ctx.strokeStyle = '#333';
+                    ctx.moveTo(x, height - padding);
+                    ctx.lineTo(x, height - padding + 5);
+                    ctx.stroke();
+                    ctx.fillText(i.toString(), x, height - padding + 15);
+                }
+            }
+            
+            ctx.textAlign = 'right';
+            const tickInterval = range / 10;
+            const niceInterval = tickInterval >= 1 ? Math.ceil(tickInterval) : 0.5;
+            let firstTick = Math.ceil(min / niceInterval) * niceInterval;
+            
+            for (let value = firstTick; value <= max; value += niceInterval) {
+                const decimal = Math.abs((value * 10) % 10);
+                if (decimal < 0.1 || Math.abs(decimal - 5) < 0.1) {
+                    const y = height - padding - ((value - min) / range) * (height - 2 * padding);
+                    
+                    ctx.beginPath();
+                    ctx.strokeStyle = '#333';
+                    ctx.moveTo(padding - 5, y);
+                    ctx.lineTo(padding, y);
+                    ctx.stroke();
+                    
+                    ctx.fillText(value.toFixed(1), padding - 8, y + 4);
+                }
+            }
+            
+            if (zoomLevel > 1) {
+                ctx.font = '10px Arial';
+                ctx.textAlign = 'right';
+                ctx.fillStyle = '#666';
+                ctx.fillText(`Zoom: ${zoomLevel.toFixed(1)}x`, width - padding, padding - 10);
+            }
+        }
+        
+        window.onload = async () => {
+            await loadAttentionData(); // Load JSON files first
+            loadSeriesData(); // Then initialize visualization
+        };
+    </script>
+</body>
+</html>
